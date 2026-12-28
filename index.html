@@ -299,6 +299,12 @@ table.list.w5 th,table.list.w5 td{padding:8px 3px}
 .tm-btns button{min-width:50px;min-height:44px;border-radius:12px;border:1px solid rgba(127,127,127,.55);background:transparent;color:inherit;font-weight:600;font-size:15px}
 body.has-timer{padding-bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 100px)}
 body.has-timer #toast{bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 92px)}
+.meter{margin:14px 0 4px}
+.mbar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:8px}
+.mbar span{display:block;height:100%;background:var(--ink);border-radius:5px}
+.mbar.warn span{background:var(--warn)}
+.mbar.crit span{background:var(--crit)}
+.pill.crit svg{color:var(--crit)}
 </style>
 </head>
 <body>
@@ -481,7 +487,7 @@ function showTimer(){const box=$('#timer');const tm=S.draft&&S.draft.timer;docum
   if(!tm){box.hidden=true;clearInterval(timerInt);timerInt=null;return;}box.hidden=false;tickTimer();if(!timerInt)timerInt=setInterval(tickTimer,250);}
 function tickTimer(){const tm=S.draft&&S.draft.timer;if(!tm){showTimer();return;}const left=(tm.end-Date.now())/1000;const box=$('#timer');
   if(left>0){box.classList.remove('over');$('#tmTime').textContent=mmss(Math.ceil(left));$('#tmLabel').textContent='Rest. Next: '+tm.label;$('#tmBar').style.width=clamp(100*(1-left/tm.total),0,100)+'%';return;}
-  if(!tm.alerted){tm.alerted=true;save();if(S.settings.sound){beep();if(navigator.vibrate)navigator.vibrate([200,100,200]);}}
+  if(!tm.alerted){tm.alerted=true;save();if(S.settings.sound&&audioCtx){beep();if(navigator.vibrate)navigator.vibrate([200,100,200]);}}
   if(left<-180){delete S.draft.timer;save();showTimer();return;}
   box.classList.add('over');$('#tmTime').textContent='Rest over';$('#tmLabel').textContent='Next: '+tm.label;$('#tmBar').style.width='100%';}
 async function keepAwake(on){try{if(on&&S.settings.wake&&S.draft&&'wakeLock' in navigator){if(!wakeLock){wakeLock=await navigator.wakeLock.request('screen');wakeLock.addEventListener('release',()=>{wakeLock=null;});}}
@@ -1073,6 +1079,19 @@ function splitEditor(){
      </div></div>`).join('')}
    <button class="btn ghost wide" data-act="exadd" data-d="${di}">Add exercise</button></div></details>`).join('');
 }
+/* ================= storage meter ================= */
+const QUOTA=5*1024*1024; // browsers allow about 5 MB of saved data per web address
+function storageInfo(){let mine=0,all=0;try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);const n=k.length+(localStorage.getItem(k)||'').length;all+=n;if(k===KEY)mine+=n;}}catch(e){}return {mine,all};}
+function sizeText(n){return n<100*1024?fmt(Math.max(1,n/1024))+' KB':fmt(n/1048576,n<10*1048576?2:1)+' MB';}
+function storageMeter(){
+  const {mine,all}=storageInfo();const p=all/QUOTA;const first=firstActivityDate();const days=first?diffDays(today(),first)+1:0;
+  let pace='';if(days>=14&&mine>0){const yrs=(QUOTA-all)/(mine/days)/365;pace=yrs>=20?' At your current pace there is room for 20+ more years.':` At your current pace there is room for about ${fmt(yrs,yrs<2?1:0)} more years.`;}
+  const level=p>=0.85?'crit':p>=0.6?'warn':'ok';
+  return `<div class="meter"><div class="row"><strong>Storage</strong><span class="num small">${sizeText(all)} of about 5 MB (${all>0&&p<0.01?'under 1':fmt(p*100)}%)</span></div>
+   <div class="mbar ${level}" role="meter" aria-label="Storage used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p*100)}"><span style="width:${clamp(p*100,0.5,100)}%"></span></div>
+   <p class="small muted">Lift Log uses ${sizeText(mine)}${all-mine>512?`; other tools on this web address use ${sizeText(all-mine)}`:''}.${pace}</p>
+   ${level!=='ok'?`<p class="small"><span class="pill ${level}">${ICON.alert}${level==='crit'?'Almost full':'Getting full'}</span> Export a backup now so nothing is lost.</p>`:''}</div>`;
+}
 function settingsView(){
   const st=S.settings;const restSel=(k,label)=>`<label class="lbl">${label}<select class="in" data-in="setting" data-k="${k}">${REST_OPTS.map(([v,l])=>`<option value="${v}"${st[k]==v?' selected':''}>${l}</option>`).join('')}</select></label>`;const ci=cycleInfo();const pt=proteinTarget();const p=S.profile;
   const seasonHist=S.seasonLog.slice().reverse().slice(0,6).map(l=>`<li>${esc(SEASONS[l.season]?SEASONS[l.season].label:l.season)}, ${esc((STYLES[l.style]||{label:l.style}).label)}, from ${fmtDate(l.date,{month:'short',day:'numeric',year:'numeric'})}</li>`).join('');
@@ -1104,6 +1123,7 @@ function settingsView(){
     <p class="small muted">Defaults: 3 on the first exercise of the day, 2 on other compounds, 1 on isolation, 1 during a deload. Change the count for any exercise in your split below.</p></div>
    <div class="card"><h2>Your 4-day split</h2><p class="muted small">Set the training day, rename, swap exercises, set rep ranges. Working sets = the hard sets the goals plan for (Dorian style = 1). "Add lb" goes on once you hit the top of the range. Drop sets: add them during a workout and the app pre-fills them next time. Past workouts keep their history.</p>${splitEditor()}</div>
    <div class="card"><h2>Backup and data</h2><p class="muted small">Your data lives only in this browser on this device. Export a backup now and then${S.lastExport?`. Last backup: ${fmtDate(S.lastExport)}`:''}.</p>
+    ${storageMeter()}
     <div class="btnrow"><button class="btn ghost" data-act="export">Export backup</button><button class="btn ghost" data-act="import">Import backup</button><button class="btn ghost" data-act="sample">Load sample data</button><button class="btn ghost danger" data-act="clearall">Clear all data</button></div></div></div>`;
 }
 
